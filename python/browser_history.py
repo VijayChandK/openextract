@@ -16,6 +16,7 @@ from ios_backup_core.extractors.browser_history import (
 )
 
 from local_dates import csv_date, readable_date
+from xlsx_out import local_naive, write_xlsx
 from record_document import (
     CSV_ENCODING,
     DOCUMENT_FORMATS,
@@ -30,7 +31,7 @@ from record_document import (
     write_document,
 )
 
-FORMATS = ("csv",) + DOCUMENT_FORMATS
+FORMATS = ("csv", "xlsx") + DOCUMENT_FORMATS
 
 # The file every format is named after ("browser_history_export.csv", then "… (2).csv")
 FILE_BASE = "browser_history_export"
@@ -76,7 +77,8 @@ class BrowserHistoryExtractor:
         new file in ``output_dir``; with ``visit_ids``, just those (what the
         screen shows: a browser, a day, a site, a search).
 
-        fmt: 'csv' (default), 'html', 'txt' or 'pdf_source'. Returns
+        fmt: 'csv' (default), 'xlsx' (the Safari_History file iMazing writes: Safari
+        visits only), 'html', 'txt' or 'pdf_source'. Returns
         {success: True, path, file, count}; no history is {success: False,
         error}; an unknown format is {error}.
         """
@@ -84,18 +86,26 @@ class BrowserHistoryExtractor:
         if fmt not in FORMATS:
             return {"error": f"Unsupported format: {fmt}"}
 
+        # iMazing's Safari_History file holds Safari only, whatever else the backup has
+        if fmt == "xlsx":
+            if str(browser or "all").lower() not in ("all", "safari"):
+                return {"success": False, "error": "The Excel file holds Safari's history only."}
+            browser = "safari"
         result = self.list_browser_history(backup, browser, limit=0)
         visits = result.get("visits", [])
         wanted = wanted_ids(visit_ids)
         if wanted is not None:
             visits = [v for v in visits if str(v.get("visit_id")) in wanted]
         if not visits:
-            return {"success": False, "error": "No browser history found to export."}
+            return {"success": False, "error": (
+                "No Safari history found to export." if fmt == "xlsx" else "No browser history found to export.")}
 
         try:
             os.makedirs(output_dir, exist_ok=True)
             if fmt == "csv":
                 path = self._write_csv(visits, output_dir)
+            elif fmt == "xlsx":
+                path = self._write_xlsx(visits, output_dir)
             else:
                 path = write_document(self._document(visits), output_dir, FILE_BASE, fmt)
             return {"success": True, "path": path, "file": path, "count": len(visits)}
@@ -118,6 +128,20 @@ class BrowserHistoryExtractor:
                     visit["visit_count"] if visit["visit_count"] is not None else "",
                 ])
         return path
+
+    def _write_xlsx(self, visits: list, output_dir: str) -> str:
+        """Safari_History_-_<date and time>.xlsx as iMazing writes it: Date (a real
+        date, local time), Website (the page's title), Address, Redirected from, Visit
+        count. The backup's history reader doesn't give where a visit was redirected
+        from, so that column is empty."""
+        rows = [[
+            local_naive(v.get("visit_date"), self.local_tz) or v.get("visit_date") or "",
+            v.get("title") or "",
+            v.get("url") or "",
+            "",
+            v.get("visit_count") if v.get("visit_count") is not None else 1,
+        ] for v in visits]
+        return write_xlsx(output_dir, "safari_history", rows)
 
     def _document(self, visits: list) -> RecordDocument:
         rows = [[

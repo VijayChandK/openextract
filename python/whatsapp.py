@@ -32,6 +32,7 @@ from typing import Optional
 
 import attachment_files
 import pdf_parts
+from xlsx_out import local_naive, write_xlsx
 from app_copies import AppCopies, temp_prefix
 from export_progress import ChatSaveProgress
 from messages import (
@@ -665,7 +666,7 @@ class _WhatsAppExport(MessageExtractor):
 
     # ── one chat ─────────────────────────────────────────────────────────────
 
-    _FORMATS = ("txt", "csv", "html", "pdf_source")
+    _FORMATS = ("txt", "csv", "xlsx", "html", "pdf_source")
 
     def export_conversation(self, backup, chat_id, contacts, fmt, output_dir,
                             date_from=None, date_to=None, query=None, display_name=None, part=None, progress=None):
@@ -687,6 +688,8 @@ class _WhatsAppExport(MessageExtractor):
             return self._write_txt(messages, output_dir, base)
         if fmt == "csv":
             return self._write_csv(messages, output_dir, base)
+        if fmt == "xlsx":
+            return self._write_xlsx([(display_name or f"WhatsApp chat {chat_id}", messages)], output_dir)
         if fmt == "html":
             return self._write_html(messages, output_dir, base, display_name,
                                     _WhatsAppHtmlMedia(self, backup), progress=progress)
@@ -713,6 +716,21 @@ class _WhatsAppExport(MessageExtractor):
             return {"error": f"Unsupported format: {fmt}"}
         progress = progress or ChatSaveProgress()
         names = {k: _without_lone_surrogates(v) for k, v in (conversation_names or {}).items()}
+        if fmt == "xlsx":
+            # iMazing's WhatsApp file holds every chat in one sheet, so there is no "separate"
+            chats = []
+            try:
+                for index, chat_id in enumerate(chat_ids):
+                    progress.start_chat(index)
+                    chats.append((names.get(chat_id) or f"WhatsApp chat {chat_id}",
+                                  self._collect_messages_for_chat(
+                                      backup, chat_id, contacts, date_from, date_to, query,
+                                      part=part, progress=progress)))
+            except _StoreProblem as e:
+                return e.result
+            progress.one_file()
+            result = self._write_xlsx(chats, output_dir)
+            return result if result.get("error") else {"files": [result["file"]], "message_count": result["message_count"]}
         if mode == "merged":
             return self._export_merged(backup, chat_ids, names, contacts, fmt, output_dir,
                                        date_from=date_from, date_to=date_to, query=query, part=part,
@@ -829,6 +847,45 @@ class _WhatsAppExport(MessageExtractor):
                 sender = "" if _is_system(msg) else f"{msg.get('sender') or 'Unknown member'}: "
                 f.write(f"[{date}] {where}{sender}{self._line_text(msg)}\n")
         return {"file": filepath, "message_count": len(messages)}
+
+    def _write_xlsx(self, chats: list, output_dir: str) -> dict:
+        """WhatsApp_-_<N>_chat_sessions.xlsx as iMazing writes it: every chat in one
+        sheet. ``chats`` is [(chat name, messages)]. Type is Incoming, Outgoing or
+        Notification (a group notice).
+
+        Not in the backup reader yet, so empty: Sent Date, Status, Forwarded,
+        Attachment info (and Message ID is the database row number)."""
+        os.makedirs(output_dir, exist_ok=True)
+        rows = []
+        for name, messages in chats:
+            for msg in messages:
+                system = _is_system(msg)
+                sent = bool(msg.get("is_from_me")) and not system
+                handle = "" if (sent or system) else (msg.get("sender_handle") or "")
+                who = "" if (sent or system) else (msg.get("sender") or "")
+                atts = [a for a in (msg.get("attachments") or []) if a]
+                rows.append([
+                    name,
+                    str(msg.get("message_id") if msg.get("message_id") is not None else ""),
+                    local_naive(msg.get("date"), self.local_tz) or msg.get("date") or "",
+                    "",
+                    "Notification" if system else ("Outgoing" if sent else "Incoming"),
+                    handle,
+                    "" if who == handle else who,
+                    "", "",
+                    "",
+                    msg.get("text") or ("" if atts else self._body_text(msg)),
+                    _reactions_text(msg.get("reactions")),
+                    ", ".join(_media_name(a) for a in atts if _media_name(a)),
+                    ("Image" if _media_kind(msg, atts[0]) == "Photo" else
+                     "Video" if _media_kind(msg, atts[0]) == "Video" else
+                     "Audio" if _media_kind(msg, atts[0]) in ("Audio", "Voice message") else "Attachment") if atts else "",
+                    "",
+                ])
+        if not rows:
+            return {"error": "No messages found to export."}
+        path = write_xlsx(output_dir, "whatsapp", rows, chats=len(chats))
+        return {"file": path, "message_count": len(rows)}
 
     def _write_csv(self, messages, output_dir, base, merged=False):
         filepath = os.path.join(output_dir, self._unused_name(output_dir, base, ".csv"))

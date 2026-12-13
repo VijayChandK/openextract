@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -435,6 +436,33 @@ export function csvRows(file) {
   }
   if (sawContent) rows++;
   return Math.max(0, rows - 1);
+}
+
+/**
+ * Rows in an .xlsx file (excluding the header). An .xlsx is a zip; this reads the one sheet's
+ * XML with Node's own zlib, so no unzip tool is needed (Windows has none).
+ */
+export function xlsxRows(file) {
+  const buf = fs.readFileSync(file);
+  let end = buf.length - 22;
+  while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) throw new Error(`${file}: not a zip file`);
+  const entries = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  for (let i = 0; i < entries; i++) {
+    const method = buf.readUInt16LE(at + 10), size = buf.readUInt32LE(at + 20);
+    const nameLen = buf.readUInt16LE(at + 28), extraLen = buf.readUInt16LE(at + 30), commentLen = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLen);
+    if (name === 'xl/worksheets/sheet1.xml') {
+      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+      const data = buf.subarray(start, start + size);
+      const xml = (method === 8 ? zlib.inflateRawSync(data) : data).toString('utf8');
+      return Math.max(0, (xml.match(/<row /g) || []).length - 1);
+    }
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error(`${file}: no sheet1.xml`);
 }
 
 /**

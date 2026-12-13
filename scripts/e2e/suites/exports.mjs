@@ -6,27 +6,30 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { check, csvRows, launch, looksValid, num, pdfStats, sleep, timing } from '../harness.mjs';
+import { check, csvRows, launch, looksValid, num, pdfStats, sleep, timing, xlsxRows } from '../harness.mjs';
 
 // Every kind on "Save to this computer" (ExportPanel's KINDS) with every format it offers, in
 // the order its dialog lists them: the kind's own format first, then PDF, web page, spreadsheet,
 // plain text (scripts/save-formats.test.mjs). scripts/e2e-coverage.test.mjs fails if ExportPanel
 // gains a kind or format missing here.
 export const PANEL_EXPORTS = {
-  messages: ['pdf', 'html', 'csv', 'txt'],
-  whatsapp: ['pdf', 'html', 'csv', 'txt'],
+  messages: ['pdf', 'html', 'xlsx', 'txt'],
+  whatsapp: ['pdf', 'html', 'xlsx', 'txt'],
   photos: ['originals'],
-  contacts: ['vcf', 'csv'],
-  calls: ['pdf', 'html', 'csv', 'txt'],
+  contacts: ['vcf', 'xlsx'],
+  calls: ['pdf', 'html', 'xlsx', 'txt'],
   voicemail: ['audio'],
   podcasts: ['opml', 'csv'],
   voice_memos: ['recordings', 'csv'],
   calendar: ['ics', 'csv'],
   notes: ['pdf', 'html', 'txt'],
-  browser_history: ['pdf', 'html', 'csv', 'txt'],
+  browser_history: ['pdf', 'html', 'xlsx', 'txt'],
 };
 // The four core formats, in that order: what a list of records saves as.
 const RECORD = ['pdf', 'html', 'csv', 'txt'];
+// The same with the spreadsheet as Excel, laid out as iMazing's files (python/xlsx_out.py): messages, WhatsApp,
+// calls and Safari history. Calls, messages and WhatsApp xlsx are one file whatever the number of chats.
+const EXCEL = ['pdf', 'html', 'xlsx', 'txt'];
 const escapeHtml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 // Rows in a saved record page (python/record_document.py: a heading row, then one per record),
 // and lines in its plain text (one per record, starting with its date in brackets).
@@ -145,10 +148,18 @@ export default {
           const files = res.files;
           const ext = f => path.extname(f).slice(1).toLowerCase();
           let pass = true, detail = {};
-          if (kind === 'messages') { pass = files.filter(f => ext(f) === format).length === key.conversations.length; detail = { want: key.conversations.length }; }
+          if (kind === 'messages') {
+            // Excel is iMazing's one file for every chat
+            const want = format === 'xlsx' ? 1 : key.conversations.length;
+            pass = files.filter(f => ext(f) === format).length === want; detail = { want };
+          }
           if (kind === 'whatsapp') {
             const pages = files.filter(f => ext(f) === format && !f.includes('/'));
-            pass = pages.length === waChats; detail = { pages: pages.length, want: waChats };
+            pass = pages.length === (format === 'xlsx' ? 1 : waChats); detail = { pages: pages.length, want: waChats };
+            if (waKey && format === 'xlsx') {
+              const rows = pages.reduce((n, f) => n + xlsxRows(path.join(dir, f)), 0);
+              pass = pass && rows === waTotal; detail.rows = rows; detail.wantRows = waTotal;
+            }
             if (waKey && format === 'csv') {
               // One row per message, notices included
               const rows = pages.reduce((n, f) => n + csvRows(path.join(dir, f)), 0);
@@ -168,9 +179,9 @@ export default {
           }
           if (kind === 'photos') { const media = files.filter(f => /\.(jpe?g|heic|png|mov|mp4|gif)$/i.test(f)); pass = media.length === key.photos.length; detail = { media: media.length, want: key.photos.length }; }
           if (kind === 'contacts' && format === 'vcf') { const cards = files.map(f => (fs.readFileSync(path.join(dir, f), 'utf-8').match(/BEGIN:VCARD/g) || []).length).reduce((a, n) => a + n, 0); pass = cards === key.contacts.length; detail = { cards }; }
-          if (kind === 'contacts' && format === 'csv') { const rows = csvRows(path.join(dir, files.find(f => ext(f) === 'csv'))); pass = rows === key.contacts.length; detail = { rows }; }
+          if (kind === 'contacts' && format === 'xlsx') { const rows = xlsxRows(path.join(dir, files.find(f => ext(f) === 'xlsx'))); pass = rows === key.contacts.length; detail = { rows }; }
           // Calls and web history: one file, a row (or line) per record, in every format
-          const records = (format, file) => (format === 'csv' ? csvRows(file) : format === 'html' ? pageRows(file) : format === 'txt' ? textRecords(file) : null);
+          const records = (format, file) => (format === 'csv' ? csvRows(file) : format === 'xlsx' ? xlsxRows(file) : format === 'html' ? pageRows(file) : format === 'txt' ? textRecords(file) : null);
           if (kind === 'calls') {
             const one = files.filter(f => ext(f) === format);
             const rows = one.length === 1 ? records(format, path.join(dir, one[0])) : -1;
@@ -298,10 +309,10 @@ export default {
         await app.click('Save conversation');
         const offered = await app.saveFormats();
         const picked = await app.eval(() => document.querySelector('[role=dialog] input[name=save-format]:checked')?.value);
-        check('Save conversation offers PDF, web page, spreadsheet, plain text, PDF picked', offered?.join() === RECORD.join() && picked === 'pdf', { offered, picked });
+        check('Save conversation offers PDF, web page, spreadsheet, plain text, PDF picked', offered?.join() === EXCEL.join() && picked === 'pdf', { offered, picked });
         await app.eval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
       }
-      for (const format of RECORD) {
+      for (const format of EXCEL) {
         const dir = path.join(root, `conversation-${format}`);
         const res = await run(dir, 'Save conversation', format);
         timing(`export one conversation ${format}`, res.ms ?? 0);
@@ -316,7 +327,7 @@ export default {
           detail = { attached: attached.length, imgs };
         }
         if (format === 'pdf' && res.files[0]) { const s = pdfStats(path.join(dir, res.files[0])); pass = pass && s.photos === 7; detail = s; }
-        if (format === 'csv' && res.files[0]) { const rows = csvRows(path.join(dir, res.files[0])); const want = key.messages.filter(m => m.chat_identifier === '+14065550107' && !m.is_reaction).length; pass = pass && rows >= want * 0.9; detail = { rows, want }; }
+        if (format === 'xlsx' && res.files[0]) { const rows = xlsxRows(path.join(dir, res.files[0])); const want = key.messages.filter(m => m.chat_identifier === '+14065550107' && !m.is_reaction).length; pass = pass && rows >= want * 0.9; detail = { rows, want }; }
         ok(`conversation as ${format}`, res, { pass, detail });
         if (format === 'pdf') {
           await app.stubDialogs(dir);
@@ -354,7 +365,7 @@ export default {
       }
 
       // ── All in one file, saved again into the same folder ──
-      for (const format of RECORD) {
+      for (const format of EXCEL) {
         await app.open('Messages', /\d+ conversations/);
         await app.click('Select');
         await sleep(300);
@@ -379,10 +390,10 @@ export default {
       // formats: what its dialog offers, in order ([null]: it saves straight away, no dialog)
       const screens = [
         { name: 'Notes', ready: /\d+ notes?/, button: 'Save note', formats: ['pdf', 'html', 'txt'] },
-        { name: 'Address book', ready: /\d+ cards?/, button: 'Save contacts', formats: ['vcf', 'csv'] },
-        { name: 'Calls', ready: /\d+ calls?/, button: 'Save', formats: RECORD },
+        { name: 'Address book', ready: /\d+ cards?/, button: 'Save contacts', formats: ['vcf', 'xlsx'] },
+        { name: 'Calls', ready: /\d+ calls?/, button: 'Save', formats: EXCEL },
         { name: 'Voicemail', ready: /\d+ voicemails?/, button: 'Save', formats: [null] },
-        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save', formats: RECORD },
+        { name: 'Web history', ready: /Most Visited Sites|Browsing Activity/, button: 'Save', formats: EXCEL },
         { name: 'Timeline', ready: /[\d,]+ events/, button: 'Save', formats: RECORD },
         // Only on a backup with a Podcasts library
         ...(podcasts.length ? [{ name: 'Podcasts', ready: /\d+ podcasts?/, button: 'Save', formats: ['opml', 'csv'] }] : []),
@@ -420,7 +431,7 @@ export default {
           await prompts();
           if (s.name === 'Timeline' || s.name === 'Voicemail') {
             const changed = s.name === 'Timeline' ? res.files
-              : [res.files.find(f => f.endsWith('voicemails.csv')), res.files.find(f => f.endsWith('.amr'))];
+              : [res.files.find(f => /(^|\/)Voicemail_-_.*\.xlsx$/.test(f)), res.files.find(f => f.endsWith('.amr'))];
             await keeps(`${s.name} screen: saving${format ? ` ${format}` : ''} again keeps what's in the folder`, res, changed, () => clickSave(s.button), format ?? undefined, changed.length);
             await prompts();
           }

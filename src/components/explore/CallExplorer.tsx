@@ -7,7 +7,7 @@ import OrganicLoader from '../shared/OrganicLoader';
 import { ReportProblemButton } from '../shared/Feedback';
 import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
-import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import SaveDialog, { EXCEL_RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveCalls, type RecordFormat } from '../../lib/saveData';
 import { matches } from '../../lib/search';
@@ -186,7 +186,7 @@ export default function CallExplorer({ udid, query, selectId }: Props) {
       {choosing && (
         <SaveDialog
           title={choosing === 'shown' && narrowed ? `Save ${plural(filtered.length, 'call')}` : `Save all ${plural(total || calls.length, 'call')}`}
-          formats={RECORD_FORMATS}
+          formats={EXCEL_RECORD_FORMATS}
           onSave={handleSave}
           onCancel={() => setChoosing(null)}
         />

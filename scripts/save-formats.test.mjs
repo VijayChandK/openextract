@@ -17,7 +17,11 @@ const SAVE_DIALOG = 'src/components/shared/SaveDialog.tsx';
 
 // A kind's own format comes first, then the core formats in this order.
 const NATIVE = ['originals', 'audio', 'vcf', 'opml', 'recordings', 'ics', 'bundle'];
-const CORE = ['pdf', 'html', 'csv', 'txt'];
+const CORE = ['pdf', 'html', 'csv', 'xlsx', 'txt'];
+// The same four as RECORD_FORMATS with the spreadsheet as an Excel workbook (calls, Safari history, messages, WhatsApp)
+const EXCEL_RECORD = ['pdf', 'html', 'xlsx', 'txt'];
+// The screens that keep CSV (People, Timeline, recovered messages)
+const CSV_RECORD = ['pdf', 'html', 'csv', 'txt'];
 
 /** Every .ts/.tsx file under src/components, as paths from the repo root. */
 function componentFiles(dir = 'src/components') {
@@ -60,7 +64,8 @@ function formatLists(src) {
   const lists = [];
   const readList = (expr, where) => {
     const trimmed = expr.trim();
-    if (trimmed === 'RECORD_FORMATS') return lists.push({ where, ids: [...CORE] });
+    if (trimmed === 'RECORD_FORMATS') return lists.push({ where, ids: ['pdf', 'html', 'csv', 'txt'] });
+    if (trimmed === 'EXCEL_RECORD_FORMATS') return lists.push({ where, ids: [...EXCEL_RECORD] });
     if (/^[a-z]\w*\.formats$/i.test(trimmed)) return undefined;
     const arrays = [...trimmed.matchAll(/\[([^[\]]*)\]/g)].map(m => m[1]);
     if (arrays.length === 0) return lists.push({ where, error: `can't read the list: ${trimmed.slice(0, 80)}` });
@@ -113,7 +118,13 @@ test('FORMATS: each entry\'s id is its name, and each is a core or a kind\'s own
 test('RECORD_FORMATS is PDF, web page, spreadsheet, plain text, in that order', () => {
   const m = saveDialog.match(/export const RECORD_FORMATS[^=]*= \[([^\]]*)\]/);
   assert.ok(m, `no RECORD_FORMATS in ${SAVE_DIALOG}`);
-  assert.deepEqual(m[1].split(',').map(s => s.trim()), CORE.map(id => `FORMATS.${id}`));
+  assert.deepEqual(m[1].split(',').map(s => s.trim()), ['pdf', 'html', 'csv', 'txt'].map(id => `FORMATS.${id}`));
+});
+
+test('EXCEL_RECORD_FORMATS is the same four with the spreadsheet as an Excel workbook', () => {
+  const m = saveDialog.match(/export const EXCEL_RECORD_FORMATS[^=]*= \[([^\]]*)\]/);
+  assert.ok(m, `no EXCEL_RECORD_FORMATS in ${SAVE_DIALOG}`);
+  assert.deepEqual(m[1].split(',').map(s => s.trim()), EXCEL_RECORD.map(id => `FORMATS.${id}`));
 });
 
 test('every format list on every screen uses FORMATS entries, in the fixed order', () => {
@@ -169,14 +180,14 @@ test('no inline format objects and no Markdown anywhere a save is made', () => {
 // What each screen can make (contract C3 of the People view fix). The Save to this computer
 // panel's lists are checked against the e2e suite's PANEL_EXPORTS by scripts/e2e-coverage.test.mjs.
 const SCREENS = {
-  'src/components/explore/MessageExplorer.tsx': [CORE, CORE], // one conversation or chat; several
-  'src/components/people/PeopleView.tsx': [CORE],
-  'src/components/timeline/TimelineView.tsx': [CORE],
-  'src/components/explore/RecordRecoveryView.tsx': [CORE],
+  'src/components/explore/MessageExplorer.tsx': [EXCEL_RECORD, EXCEL_RECORD], // one conversation or chat; several
+  'src/components/people/PeopleView.tsx': [CSV_RECORD],
+  'src/components/timeline/TimelineView.tsx': [CSV_RECORD],
+  'src/components/explore/RecordRecoveryView.tsx': [CSV_RECORD],
   'src/components/explore/NoteExplorer.tsx': [['pdf', 'html', 'txt']],
-  'src/components/explore/CallExplorer.tsx': [CORE],
-  'src/components/explore/BrowserHistoryExplorer.tsx': [CORE],
-  'src/components/explore/ContactExplorer.tsx': [['vcf', 'csv']],
+  'src/components/explore/CallExplorer.tsx': [EXCEL_RECORD],
+  'src/components/explore/BrowserHistoryExplorer.tsx': [EXCEL_RECORD],
+  'src/components/explore/ContactExplorer.tsx': [['vcf', 'xlsx']],
   // Subscriptions only when a followed show has a feed
   'src/components/explore/PodcastExplorer.tsx': [['opml', 'csv'], ['csv']],
   // Recordings only when some audio is in the backup
@@ -198,13 +209,15 @@ test('the Save to this computer panel: Notes in one file as PDF, web page or tex
     kinds[m[1]] = [...m[2].matchAll(/FORMATS\.([a-z]+)/g)].map(f => f[1]);
   }
   assert.deepEqual(kinds.notes, ['pdf', 'html', 'txt']);
-  for (const kind of ['messages', 'whatsapp', 'calls', 'browser_history']) assert.deepEqual(kinds[kind], CORE, kind);
+  for (const kind of ['messages', 'whatsapp', 'calls', 'browser_history']) assert.deepEqual(kinds[kind], EXCEL_RECORD, kind);
+  assert.deepEqual(kinds.contacts, ['vcf', 'xlsx']);
   assert.match(src, /formats=\{\[FORMATS\.bundle\]\}/);
 });
 
 test('the rule itself: what it lets through and what it stops', () => {
   const lists = src => formatLists(src).map(l => l.ids ?? l.error);
-  assert.deepEqual(lists('<SaveDialog formats={RECORD_FORMATS} />'), [CORE]);
+  assert.deepEqual(lists('<SaveDialog formats={RECORD_FORMATS} />'), [['pdf', 'html', 'csv', 'txt']]);
+  assert.deepEqual(lists('<SaveDialog formats={EXCEL_RECORD_FORMATS} />'), [EXCEL_RECORD]);
   assert.deepEqual(lists('<SaveDialog formats={x ? [FORMATS.opml, FORMATS.csv] : [FORMATS.csv]} />'), [['opml', 'csv'], ['csv']]);
   assert.deepEqual(lists("{ id: 'a', label: 'A', formats: [FORMATS.pdf,\n FORMATS.txt], }"), [['pdf', 'txt']]);
   assert.deepEqual(lists('<SaveDialog formats={choosing.formats} />'), []);
@@ -212,7 +225,7 @@ test('the rule itself: what it lets through and what it stops', () => {
   assert.match(lists('<SaveDialog formats={SOME_LIST} />')[0], /can't read the list/);
   assert.equal(orderProblem(['vcf', 'csv'], KNOWN), null);
   assert.equal(orderProblem(['pdf', 'html', 'txt'], KNOWN), null);
-  assert.match(orderProblem(['html', 'pdf', 'csv', 'txt'], KNOWN), /order pdf, html, csv, txt/);
+  assert.match(orderProblem(['html', 'pdf', 'csv', 'txt'], KNOWN), /order pdf, html, csv, xlsx, txt/);
   assert.match(orderProblem(['csv', 'vcf'], KNOWN), /vcf must come first/);
   assert.match(orderProblem(['opml', 'audio'], KNOWN), /more than one/);
   assert.match(orderProblem(['pdf', 'pdf'], KNOWN), /twice/);

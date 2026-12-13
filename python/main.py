@@ -230,6 +230,7 @@ class SidecarServer:
             "export_photos": self.export_photos,
             "export_voicemails": self.export_voicemails,
             "export_calls": self.export_calls,
+            "export_contacts": self.export_contacts,
             "export_notes": self.export_notes,
             # Data bundle: a documented export any tool can read (docs/BUNDLE.md)
             "export_bundle": self.export_bundle,
@@ -622,10 +623,18 @@ class SidecarServer:
         contacts = self.contact_resolver.load_contacts(backup)
         # voicemail_ids: what the screen shows (one list, a search); without, every voicemail
         return self.voicemail_extractor.export_voicemails(backup, contacts, output_dir,
-                                                          voicemail_ids=params.get("voicemail_ids"))
+                                                          voicemail_ids=params.get("voicemail_ids"),
+                                                          fmt=params.get("format", "csv"))
+
+    def export_contacts(self, params):
+        """The address book as the Contacts .xlsx file iMazing writes.
+        Returns {success, path, file, count}."""
+        from contacts_export import export_contacts_xlsx
+        backup = self.backup_manager.get_open_backup(params["udid"])
+        return export_contacts_xlsx(backup, params["output_dir"], contact_ids=params.get("contact_ids"))
 
     def export_calls(self, params):
-        """Every call, as format 'csv' (default), 'html', 'txt' or 'pdf_source'
+        """Every call, as format 'csv' (default), 'xlsx', 'html', 'txt' or 'pdf_source'
         (Electron prints that to a PDF). Returns {success, path, file, count}."""
         udid = params["udid"]
         output_dir = params["output_dir"]

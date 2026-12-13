@@ -8,7 +8,7 @@ import {
   type BundleChoice, type BundleResult,
 } from '../../lib/bundle';
 import {
-  checkEngineResult, contactsToCsv, contactsToVcard, plural, saveBrowserHistory, saveCalendar, saveCalls,
+  checkEngineResult, contactsToVcard, plural, saveBrowserHistory, saveCalendar, saveCalls, saveContactsExcel,
   saveConversations, saveNotes, savePodcasts, saveTextFile, saveVoiceMemos, saveWhatsAppChats,
   type ContactRecord, type ConversationFormat, type NotesFormat, type RecordFormat, type SaveResult,
 } from '../../lib/saveData';
@@ -53,12 +53,12 @@ const KINDS: KindInfo[] = [
   {
     id: 'messages', label: 'Messages', icon: LinesIcon, count: o => o.total_messages,
     what: n => `${n != null ? `All ${plural(n, 'message')}` : 'Every conversation'}, with names and dates`,
-    formats: [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt],
+    formats: [FORMATS.pdf, FORMATS.html, FORMATS.xlsx, FORMATS.txt],
   },
   {
     id: 'whatsapp', label: 'WhatsApp', icon: WhatsAppIcon, count: o => o.total_whatsapp_messages ?? 0,
     what: n => `${n != null ? `All ${plural(n, 'WhatsApp message')}` : 'Every WhatsApp chat'}, with names, dates, photos and replies`,
-    formats: [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt],
+    formats: [FORMATS.pdf, FORMATS.html, FORMATS.xlsx, FORMATS.txt],
     title: 'WhatsApp chats',
   },
   {
@@ -75,12 +75,12 @@ const KINDS: KindInfo[] = [
   {
     id: 'contacts', label: 'Address book', icon: ContactIcon, count: o => o.total_contacts,
     what: n => `${n != null ? plural(n, 'contact') : 'Your address book'}, to import elsewhere or open in a spreadsheet`,
-    formats: [FORMATS.vcf, FORMATS.csv],
+    formats: [FORMATS.vcf, FORMATS.xlsx],
   },
   {
     id: 'calls', label: 'Call history', icon: CallIcon, count: o => o.total_calls,
     what: n => `${n != null ? plural(n, 'call') : 'Every call'}, with who, when and how long`,
-    formats: [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt],
+    formats: [FORMATS.pdf, FORMATS.html, FORMATS.xlsx, FORMATS.txt],
   },
   {
     id: 'voicemail', label: 'Voicemail', icon: VoicemailIcon, count: o => o.total_voicemails,
@@ -113,7 +113,7 @@ const KINDS: KindInfo[] = [
   {
     id: 'browser_history', label: 'Web history', icon: GlobeIcon,
     what: () => 'Every page visited, with titles and dates',
-    formats: [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt],
+    formats: [FORMATS.pdf, FORMATS.html, FORMATS.xlsx, FORMATS.txt],
   },
 ];
 
@@ -194,13 +194,13 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
         return saveWhatsAppChats(udid, chats, format as ConversationFormat, mode);
       }
       case 'contacts': {
+        if (format === 'xlsx') return saveContactsExcel(udid);
         const { contacts } = await sidecarCall<{ contacts: ContactRecord[] }>('list_contacts', { udid });
-        const vcf = format === 'vcf';
         const path = await saveTextFile({
           title: 'Save contacts',
-          defaultName: vcf ? 'Contacts.vcf' : 'Contacts.csv',
-          filter: vcf ? { name: 'vCard', extensions: ['vcf'] } : { name: 'CSV', extensions: ['csv'] },
-          content: vcf ? contactsToVcard(contacts) : contactsToCsv(contacts),
+          defaultName: 'Contacts.vcf',
+          filter: { name: 'vCard', extensions: ['vcf'] },
+          content: contactsToVcard(contacts),
         });
         return path ? { title: `Saved ${plural(contacts.length, 'contact')}`, path } : null;
       }
@@ -267,7 +267,7 @@ export default function ExportPanel({ udid, overview, hasBrowserHistory }: Props
       }
       case 'voicemail': {
         const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string }>(
-          'export_voicemails', { udid, output_dir: outputDir + '/Voicemails' },
+          'export_voicemails', { udid, output_dir: outputDir + '/Voicemails', format: 'xlsx' },
         ));
         return { title: `Saved ${plural(result.exported, 'voicemail')}`, path: result.path ?? outputDir + '/Voicemails' };
       }

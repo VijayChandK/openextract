@@ -20,6 +20,7 @@ export const FORMATS = {
   pdf: { id: 'pdf', label: 'Readable document', detail: 'PDF, opens anywhere and prints well' },
   html: { id: 'html', label: 'Web page', detail: 'HTML, opens in any browser' },
   csv: { id: 'csv', label: 'Spreadsheet', detail: 'CSV, for Excel, Numbers or Google Sheets' },
+  xlsx: { id: 'xlsx', label: 'Excel workbook', detail: 'XLSX, the same file layout iMazing saves. Opens in Excel, Numbers or Google Sheets' },
   txt: { id: 'txt', label: 'Plain text', detail: 'TXT, opens in any text editor' },
   vcf: { id: 'vcf', label: 'Contact cards', detail: 'vCard, imports into Contacts, Outlook or Google' },
   originals: { id: 'originals', label: 'Original files', detail: 'Copied as they are in the backup' },
@@ -38,6 +39,13 @@ export const FORMATS = {
  * plain text. The first is preselected. Screens that can't make one leave it out.
  */
 export const RECORD_FORMATS: SaveFormat<'pdf' | 'html' | 'csv' | 'txt'>[] = [FORMATS.pdf, FORMATS.html, FORMATS.csv, FORMATS.txt];
+
+/**
+ * The same four with the spreadsheet as an Excel workbook, laid out as iMazing's files are
+ * (python/xlsx_out.py), for the screens whose data iMazing also saves: calls, Safari history,
+ * messages, WhatsApp. The others keep CSV (RECORD_FORMATS).
+ */
+export const EXCEL_RECORD_FORMATS: SaveFormat<'pdf' | 'html' | 'xlsx' | 'txt'>[] = [FORMATS.pdf, FORMATS.html, FORMATS.xlsx, FORMATS.txt];
 
 /** The Save button every screen uses. */
 export function SaveButton({ onClick, disabled, busy, label = 'Save', primary = false }: {

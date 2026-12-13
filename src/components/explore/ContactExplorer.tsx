@@ -6,7 +6,7 @@ import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import SaveDialog, { FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
-import { contactsToCsv, contactsToVcard, plural, saveTextFile } from '../../lib/saveData';
+import { contactsToVcard, plural, saveContactsExcel, saveTextFile } from '../../lib/saveData';
 import { matches } from '../../lib/search';
 import { gatherPeople, linkCards } from '../people/gather';
 import type { ExploreContext } from './sections';
@@ -39,18 +39,19 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
 
   // Save saves the cards the search shows; Save all every card (SaveButtons)
   const narrowed = filtered.length < contacts.length;
-  function save(format: 'vcf' | 'csv') {
+  function save(format: 'vcf' | 'xlsx') {
     const scope = choosing ?? 'shown';
     setChoosing(null);
     setSavingScope(scope);
     const list = scope === 'shown' ? filtered : contacts;
     run(async () => {
-      const vcf = format === 'vcf';
+      // Excel is the file iMazing writes: the engine reads the address book's labels itself
+      if (format === 'xlsx') return saveContactsExcel(ctx.udid, scope === 'shown' ? list.map(c => c.id) : undefined);
       const path = await saveTextFile({
         title: 'Save contacts',
-        defaultName: vcf ? 'Contacts.vcf' : 'Contacts.csv',
-        filter: vcf ? { name: 'vCard', extensions: ['vcf'] } : { name: 'CSV', extensions: ['csv'] },
-        content: vcf ? contactsToVcard(list) : contactsToCsv(list),
+        defaultName: 'Contacts.vcf',
+        filter: { name: 'vCard', extensions: ['vcf'] },
+        content: contactsToVcard(list),
       });
       return path ? { title: `Saved ${plural(list.length, 'contact')}`, path } : null;
     });
@@ -130,7 +131,7 @@ export default function ContactExplorer({ ctx, query, openContactId }: Props) {
           title={choosing === 'shown' && narrowed
             ? `Save ${plural(filtered.length, 'contact')} matching "${query}"`
             : `Save all ${plural(contacts.length, 'contact')}`}
-          formats={[FORMATS.vcf, FORMATS.csv]}
+          formats={[FORMATS.vcf, FORMATS.xlsx]}
           onSave={save}
           onCancel={() => setChoosing(null)}
         />
