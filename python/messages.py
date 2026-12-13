@@ -56,6 +56,7 @@ from local_dates import (
     readable_date,
 )
 import pdf_parts
+from xlsx_out import local_naive, write_xlsx
 from export_progress import ChatSaveProgress
 from save_files import (
     CANT_READ,
@@ -325,6 +326,19 @@ def _files_in_backup(backup, relative_paths) -> Optional[set]:
                 continue
         present.add(rel)
     return present
+
+
+def _attachment_kind(att: dict) -> str:
+    """The Attachment type column: "Image", "Video", "Audio", or "Attachment"."""
+    mime = (att.get("mime_type") or "").lower()
+    name = (att.get("transfer_name") or att.get("filename") or "").lower()
+    if mime.startswith("image/") or name.endswith((".jpg", ".jpeg", ".png", ".gif", ".heic", ".webp")):
+        return "Image"
+    if mime.startswith("video/") or name.endswith((".mov", ".mp4", ".m4v")):
+        return "Video"
+    if mime.startswith("audio/") or name.endswith((".m4a", ".caf", ".mp3", ".amr", ".opus")):
+        return "Audio"
+    return "Attachment"
 
 
 def _without_lone_surrogates(text):
@@ -665,6 +679,8 @@ class MessageExtractor:
 
         if fmt == "txt":
             return self._export_txt(all_messages, chat_id, output_dir, display_name)
+        elif fmt == "xlsx":
+            return self._export_xlsx([(display_name or f"Chat {chat_id}", all_messages)], output_dir)
         elif fmt == "csv":
             return self._export_csv(all_messages, chat_id, output_dir, display_name)
         elif fmt == "html":
@@ -827,6 +843,43 @@ class MessageExtractor:
                 f.write(f"[{date}] {sender}: {text}\n")
         return {"file": filepath, "message_count": len(messages)}
 
+    def _export_xlsx(self, chats: list, output_dir: str) -> dict:
+        """Messages_-_<N>_chat_sessions.xlsx as iMazing writes it: every chat in one
+        sheet, a chat's messages together, oldest first. ``chats`` is [(chat name,
+        messages)]. A reaction is not a row (iMazing lists it in the Reactions column).
+
+        Not in the backup reader yet, so empty: the message's GUID (Message ID holds
+        the database row number instead), Delivered, Read, Edited and Deleted dates,
+        Status, Replying to, Subject, Reactions."""
+        rows = []
+        for name, messages in chats:
+            for msg in messages:
+                if msg.get("is_reaction"):
+                    continue
+                sent = bool(msg.get("is_from_me"))
+                handle = "" if sent else (msg.get("sender_handle") or "")
+                who = "" if sent else (msg.get("sender") or "")
+                atts = [a for a in (msg.get("attachments") or []) if a]
+                rows.append([
+                    name,
+                    str(msg.get("message_id") if msg.get("message_id") is not None else ""),
+                    local_naive(msg.get("date"), self.local_tz) or msg.get("date") or "",
+                    "", "", "", "",
+                    msg.get("service") or "",
+                    "Outgoing" if sent else "Incoming",
+                    handle,
+                    "" if who == handle else who,
+                    "", "", "",
+                    self._message_text(msg) if not atts else (msg.get("text") or ""),
+                    "",
+                    ", ".join(a.get("transfer_name") or os.path.basename(a.get("filename") or "") for a in atts),
+                    _attachment_kind(atts[0]) if atts else "",
+                ])
+        if not rows:
+            return {"error": "No messages found to export."}
+        path = write_xlsx(output_dir, "messages", rows, chats=len(chats))
+        return {"file": path, "files": [path], "message_count": len(rows)}
+
     def _export_csv(self, messages, chat_id, output_dir, display_name = ""):
         base = self._get_filename_for_message_export(display_name, messages)
         filename = self._unused_name(output_dir, base or f"conversation_{chat_id}", ".csv")
@@ -925,6 +978,17 @@ body {{ font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto
         """
         progress = progress or ChatSaveProgress()
         conversation_names = {k: _without_lone_surrogates(v) for k, v in conversation_names.items()}
+        if fmt == "xlsx":
+            # iMazing's Messages file holds every chat in one sheet, so there is no "separate"
+            chats = []
+            for index, chat_id in enumerate(chat_ids):
+                progress.start_chat(index)
+                chats.append((conversation_names.get(chat_id) or f"Chat {chat_id}",
+                              self._collect_messages_for_chat(
+                                  backup, chat_id, contacts, date_from, date_to, query,
+                                  part=part, progress=progress)))
+            progress.one_file()
+            return self._export_xlsx(chats, output_dir)
         if mode == "merged":
             return self._export_merged(
                 backup, chat_ids, conversation_names, contacts, fmt, output_dir,

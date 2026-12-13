@@ -81,6 +81,7 @@ from rpc_contract_support import (  # noqa: E402
     same_path,
 )
 from bundle_schema import check_bundle, read_lines  # noqa: E402
+from xlsx_support import assert_imazing_layout  # noqa: E402
 import whatsapp_backup as wb  # noqa: E402
 import podcasts_backup as pb  # noqa: E402
 import voice_memos_backup as vb  # noqa: E402
@@ -735,6 +736,95 @@ def case_list_calls(ctx):
     assert {c["status"] for c in plain["calls"]} == {"missed"}
 
 
+# ── Excel saves: the same files iMazing writes (xlsx_out.py) ──────────────────
+
+def _xlsx_calls(ctx):
+    enc = ctx.maren_enc
+    out = ctx.folder("calls-xlsx")
+    result = enc.rpc("export_calls", output_dir=str(out), format="xlsx")
+    assert result["success"] is True and result["count"] == len(enc.expected["calls"]), result
+    rows = assert_imazing_layout(Path(result["path"]), "call_history", expect_rows=result["count"])
+    assert {r[0] for r in rows} <= {"Incoming", "Outgoing"}
+    assert all(re.fullmatch(r"\d\d:\d\d:\d\d", r[2]) and r[4] for r in rows)
+    assert files_under(out) == [Path(result["path"])]
+
+
+def _xlsx_browser_history(ctx):
+    enc = ctx.maren_enc
+    out = ctx.folder("browser-xlsx")
+    result = enc.rpc("export_browser_history", output_dir=str(out), format="xlsx")
+    assert result["success"] is True and result["count"] == len(enc.expected["browser_history"]), result
+    rows = assert_imazing_layout(Path(result["path"]), "safari_history", expect_rows=result["count"])
+    assert all(r[2].startswith(("http", "file")) and r[3] == "" for r in rows)
+    # The file is Safari's, so asking for another browser's history as Excel is refused, not mislabelled
+    other = enc.rpc("export_browser_history", output_dir=str(ctx.folder("browser-xlsx-firefox")),
+                    format="xlsx", browser="firefox")
+    assert other["success"] is False and "Safari" in other["error"]
+    assert enc.rpc("export_browser_history", output_dir=str(ctx.folder("browser-xlsx-safari")),
+                   format="xlsx", browser="safari")["count"] == result["count"]
+
+
+def _xlsx_voicemails(ctx):
+    m = ctx.maren
+    out = ctx.out("voicemail-xlsx")
+    result = m.rpc("export_voicemails", output_dir=str(out), format="xlsx")
+    assert result["status"] == "success" and result["exported"] == len(m.voicemails) > 0
+    sheets = [p for p in files_under(out) if p.suffix == ".xlsx"]
+    assert len(sheets) == 1 and not [p for p in files_under(out) if p.suffix == ".csv"]
+    rows = assert_imazing_layout(sheets[0], "voicemail", expect_rows=len(m.voicemails))
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", r[0]) for r in rows)
+    assert all(re.fullmatch(r"\d\d:\d\d:\d\d", r[2]) for r in rows)
+    assert len([p for p in files_under(out / "audio")]) == len(m.voicemails)
+
+
+def _xlsx_conversations(ctx):
+    m = ctx.maren
+    two = sorted(m.conversations, key=lambda c: c["message_count"])[:2]
+    names = {str(c["chat_id"]): c["display_name"] for c in two}
+    for mode in ("separate", "merged"):  # iMazing's file is one sheet either way
+        out = ctx.folder(f"messages-xlsx-{mode}")
+        result = m.rpc("export_conversations", chat_ids=[c["chat_id"] for c in two], conversation_names=names,
+                       format="xlsx", output_dir=str(out), mode=mode)
+        assert len(result["files"]) == 1 and Path(result["files"][0]).name == "Messages_-_2_chat_sessions.xlsx"
+        rows = assert_imazing_layout(Path(result["files"][0]), "messages", expect_rows=result["message_count"])
+        assert 0 < len(rows) <= sum(c["message_count"] for c in two)
+        assert {r[0] for r in rows} <= set(names.values())
+        assert {r[8] for r in rows} <= {"Incoming", "Outgoing"} and {r[7] for r in rows} <= {"", "SMS", "iMessage", "RCS"}
+        assert all(r[1] for r in rows)
+    one = m.rpc("export_conversation", chat_id=two[0]["chat_id"], format="xlsx",
+                output_dir=str(ctx.folder("messages-xlsx-one")), display_name=two[0]["display_name"])
+    assert Path(one["file"]).name == "Messages_-_1_chat_sessions.xlsx"
+
+
+def _xlsx_whatsapp(ctx):
+    wa = ctx.whatsapp
+    s = wa.plan.scenario
+    chat_ids = [wb.CHAT_RILEY, wb.CHAT_GROUP]
+    names = {str(wb.CHAT_RILEY): wb.RILEY_NAME, str(wb.CHAT_GROUP): wb.GROUP_NAME}
+    out = ctx.folder("whatsapp-xlsx")
+    result = wa.rpc("export_whatsapp_chats", chat_ids=chat_ids, conversation_names=names, format="xlsx",
+                    output_dir=str(out), mode="separate")
+    assert len(result["files"]) == 1 and Path(result["files"][0]).name == "WhatsApp_-_2_chat_sessions.xlsx", result
+    rows = assert_imazing_layout(Path(result["files"][0]), "whatsapp", expect_rows=result["message_count"])
+    assert {r[0] for r in rows} == {wb.RILEY_NAME, wb.GROUP_NAME}
+    assert {r[4] for r in rows} <= {"Incoming", "Outgoing", "Notification"}
+    assert len(rows) == s.counts[wb.CHAT_RILEY] + s.counts[wb.CHAT_GROUP]
+
+
+@contract("export_contacts")
+def case_export_contacts(ctx):
+    m = ctx.maren
+    out = ctx.folder("contacts-xlsx")
+    result = m.rpc("export_contacts", output_dir=str(out))
+    assert result["success"] is True and result["count"] == len(m.expected["contacts"]), result
+    rows = assert_imazing_layout(Path(result["path"]), "contacts", expect_rows=result["count"])
+    assert files_under(out) == [Path(result["path"])]
+    owner = next(c for c in m.expected["contacts"] if c.get("is_owner"))
+    assert any(r[0] == owner["first"] and r[2] == owner["last"] for r in rows)
+    empty = ctx.maren_enc  # a backup with an address book too; the call answers either way
+    assert empty.rpc("export_contacts", output_dir=str(ctx.folder("contacts-xlsx-2")))["success"] is True
+
+
 @contract("list_contacts")
 def case_list_contacts(ctx):
     m = ctx.maren
@@ -827,6 +917,7 @@ def test_search_results_export_as_csv(ctx, method):
 
 @contract("export_conversations")
 def case_export_conversations(ctx):
+    _xlsx_conversations(ctx)
     m = ctx.maren
     two = sorted(m.conversations, key=lambda c: c["message_count"])[:2]
     names = {str(c["chat_id"]): c["display_name"] for c in two}
@@ -907,6 +998,7 @@ def case_export_photos(ctx):
 
 @contract("export_voicemails")
 def case_export_voicemails(ctx):
+    _xlsx_voicemails(ctx)
     m = ctx.maren
     out = ctx.out("voicemail")
     result = m.rpc("export_voicemails", output_dir=str(out))
@@ -968,6 +1060,7 @@ def _record_page(path: Path) -> str:
 
 @contract("export_calls")
 def case_export_calls(ctx):
+    _xlsx_calls(ctx)
     enc = ctx.maren_enc
     calls = enc.expected["calls"]
     out = ctx.out("calls")
@@ -1078,6 +1171,7 @@ def case_list_browser_history(ctx):
 
 @contract("export_browser_history")
 def case_export_browser_history(ctx):
+    _xlsx_browser_history(ctx)
     enc = ctx.maren_enc
     out = ctx.out("browser")
     result = enc.rpc("export_browser_history", output_dir=str(out))
@@ -1105,7 +1199,7 @@ def case_export_browser_history(ctx):
         else:
             lines = path.read_text(encoding="utf-8-sig").splitlines()
             assert lines[0] == "Web history" and sum(line.startswith("[") for line in lines) == len(visits)
-    assert_error_dict(enc.rpc("export_browser_history", output_dir=str(ctx.folder("browser-x")), format="xlsx"),
+    assert_error_dict(enc.rpc("export_browser_history", output_dir=str(ctx.folder("browser-x")), format="docx"),
                       "Unsupported format")
 
 
@@ -1341,6 +1435,7 @@ def case_export_whatsapp_chat(ctx):
 
 @contract("export_whatsapp_chats")
 def case_export_whatsapp_chats(ctx):
+    _xlsx_whatsapp(ctx)
     wa = ctx.whatsapp
     s = wa.plan.scenario
     chat_ids = [wb.CHAT_RILEY, wb.CHAT_GROUP]

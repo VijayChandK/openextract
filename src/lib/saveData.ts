@@ -116,7 +116,7 @@ export function contactsToVcard(contacts: ContactRecord[]): string {
 // ── Records: notes, calls, web history, recovered messages ─────────────────────
 
 /** The core formats, in the order every Save dialog lists them (RECORD_FORMATS in SaveDialog.tsx). */
-export type RecordFormat = 'pdf' | 'html' | 'csv' | 'txt';
+export type RecordFormat = 'pdf' | 'html' | 'csv' | 'xlsx' | 'txt';
 /** Notes have no spreadsheet. */
 export type NotesFormat = 'pdf' | 'html' | 'txt';
 
@@ -166,6 +166,19 @@ export async function saveNotes(
     detail: mode === 'merged' ? 'In one file' : `In ${plural(files.length, 'file')}`,
     path: mode === 'merged' || files.length === 1 ? savedFile(result) ?? outputDir : outputDir,
   };
+}
+
+/**
+ * Save the address book as the Excel file iMazing writes (Contacts_-_<date and time>.xlsx):
+ * every card, or with `contactIds` just those (what the screen shows: a search).
+ */
+export async function saveContactsExcel(udid: string, contactIds?: (number | string)[]): Promise<SaveResult | null> {
+  const outputDir = await exportFolder();
+  if (!outputDir) return null;
+  const params: Record<string, unknown> = { udid, output_dir: outputDir };
+  if (contactIds) params.contact_ids = contactIds;
+  const result = checkEngineResult(await sidecarCall<{ path: string; count: number }>('export_contacts', params));
+  return { title: `Saved ${plural(result.count, 'contact')}`, path: result.path };
 }
 
 /** Save calls into a folder the person picks: every call, or with `callIds` just those (what the screen shows). */

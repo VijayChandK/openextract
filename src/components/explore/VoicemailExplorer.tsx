@@ -219,13 +219,13 @@ export default function VoicemailExplorer({ udid, query, selectId, backupDate }:
       const outputDir = await exportFolder();
       if (!outputDir) return null;
       const result = checkEngineResult(await sidecarCall<{ exported: number; path?: string }>(
-        'export_voicemails', ids ? { udid, output_dir: outputDir, voicemail_ids: ids } : { udid, output_dir: outputDir },
+        'export_voicemails', ids ? { udid, output_dir: outputDir, voicemail_ids: ids, format: 'xlsx' } : { udid, output_dir: outputDir, format: 'xlsx' },
       ));
       return {
         title: `Saved ${plural(result.exported, 'voicemail')}`,
-        detail: apart ? `Audio files, in a ${apart} folder`
-          : apart === null && (counts.spam || counts.deleted) ? 'Audio files, with spam and deleted ones in their own folders'
-            : 'Audio files',
+        detail: apart ? `Audio files and an Excel list, in a ${apart} folder`
+          : apart === null && (counts.spam || counts.deleted) ? 'Audio files and an Excel list, with spam and deleted ones in their own folders'
+            : 'Audio files and an Excel list',
         path: result.path ?? outputDir,
       };
     });

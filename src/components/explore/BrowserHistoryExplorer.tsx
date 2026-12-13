@@ -1,7 +1,7 @@
 import { useState, useEffect, Component } from 'react';
 import type { ReactNode } from 'react';
 import PageHeader from '../shared/PageHeader';
-import SaveDialog, { RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
+import SaveDialog, { EXCEL_RECORD_FORMATS, SaveButtons, type SaveScope } from '../shared/SaveDialog';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import { plural, saveBrowserHistory, type RecordFormat } from '../../lib/saveData';
 import OrganicLoader from '../shared/OrganicLoader';
@@ -92,7 +92,7 @@ export default function BrowserHistoryExplorer({ udid, query, selectId, preloade
     <SaveDialog
       title={choosing.ids ? `Save ${plural(choosing.ids.length, 'page visit')}`
         : visits.length > 0 ? `Save all ${plural(visits.length, 'page visit')}` : 'Save web history'}
-      formats={RECORD_FORMATS}
+      formats={EXCEL_RECORD_FORMATS}
       onSave={handleExport}
       onCancel={() => setChoosing(null)}
     />

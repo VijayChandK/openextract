@@ -13,6 +13,7 @@ import os
 from ios_backup_core.extractors.calls import CallExtractor as _CoreCallExtractor
 
 from local_dates import csv_date, readable_date
+from xlsx_out import clock, local_naive, write_xlsx
 from record_document import (
     CSV_ENCODING,
     DOCUMENT_FORMATS,
@@ -26,7 +27,7 @@ from record_document import (
     write_document,
 )
 
-FORMATS = ("csv",) + DOCUMENT_FORMATS
+FORMATS = ("csv", "xlsx") + DOCUMENT_FORMATS
 
 # The file every format is named after ("call_history.csv", "call_history (2).csv" beside it)
 FILE_BASE = "call_history"
@@ -59,6 +60,15 @@ def call_duration(seconds) -> str:
     return " ".join(parts)
 
 
+def _imazing_service(app) -> str:
+    """The Service column as iMazing writes it: "Phone", "FaceTime Video", and
+    "\u200eWhatsApp Audio" (a hidden left-to-right mark in front of WhatsApp's)."""
+    app = app or "Phone"
+    if app == "WhatsApp":
+        return "\u200eWhatsApp Audio"
+    return app
+
+
 class CallExtractor:
     """Adapter wrapping the ios-backup-core CallExtractor."""
 
@@ -82,7 +92,7 @@ class CallExtractor:
         """Save every call into a new file in ``output_dir``; with ``call_ids``, just
         those (what the screen shows: a search).
 
-        fmt: 'csv' (default), 'html', 'txt' or 'pdf_source'. Returns
+        fmt: 'csv' (default), 'xlsx' (the Call_History file iMazing writes), 'html', 'txt' or 'pdf_source'. Returns
         {success: True, path, file, count}; no calls is {success: False,
         error}; an unknown format is {error}.
         """
@@ -103,6 +113,8 @@ class CallExtractor:
             os.makedirs(output_dir, exist_ok=True)
             if fmt == "csv":
                 path = self._write_csv(calls, output_dir)
+            elif fmt == "xlsx":
+                path = self._write_xlsx(calls, output_dir)
             else:
                 path = write_document(self._document(calls), output_dir, FILE_BASE, fmt)
             return {"success": True, "path": path, "file": path, "count": len(calls)}
@@ -125,6 +137,25 @@ class CallExtractor:
                     call["app"]
                 ])
         return path
+
+    def _write_xlsx(self, calls: list, output_dir: str) -> str:
+        """The same file iMazing writes: Call_History_-_<date and time>.xlsx. A missed
+        call is an Incoming call of 00:00:00, as iMazing lists it. Location (the
+        place iMazing works out from the number) and the line's own number aren't
+        in the backup's call history, so those are empty."""
+        rows = []
+        for call in calls:
+            address = call.get("address") or ""
+            rows.append([
+                "Outgoing" if call.get("direction") == "outgoing" else "Incoming",
+                local_naive(call.get("date"), self.local_tz) or call.get("date") or "",
+                clock(0 if call.get("status") == "missed" else call.get("duration")),
+                address,
+                call.get("contact_name") or address,
+                "",
+                _imazing_service(call.get("app")),
+            ])
+        return write_xlsx(output_dir, "call_history", rows)
 
     def _document(self, calls: list) -> RecordDocument:
         rows = []

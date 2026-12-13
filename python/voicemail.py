@@ -8,6 +8,7 @@ Keeps openextract's CSV + audio-folder export wrapper.
 """
 
 import base64
+import contextlib
 import csv
 import os
 
@@ -16,6 +17,7 @@ from ios_backup_core.extractors.voicemail import (
 )
 
 from local_dates import csv_date, local_datetime
+from xlsx_out import clock, text_date, write_xlsx
 from record_document import unused_path, wanted_ids
 from save_names import SaveNames, copy_new, same_file
 
@@ -55,7 +57,8 @@ class VoicemailExtractor:
 
     # ── openextract-only: bulk export to disk (CSV + audio folder) ───────────
 
-    def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None) -> dict:
+    def export_voicemails(self, backup, contacts: dict, output_dir: str, voicemail_ids=None,
+                          fmt: str = "csv") -> dict:
         """Every voicemail, spam and deleted ones too: a CSV saying which list each
         is in, and the audio in audio/ (spam in audio/Spam, deleted in audio/Deleted).
         With ``voicemail_ids``, just those: what the screen shows (one list, a
@@ -68,6 +71,12 @@ class VoicemailExtractor:
         Dates are in the computer's time zone, as message saves are: the CSV's
         as ISO 8601 with the offset, the audio file names by the local day, so
         a voicemail left in the evening isn't filed under the next day.
+
+        ``fmt`` "xlsx" saves the list as the Voicemail file iMazing writes
+        (Voicemail_-_<date and time>.xlsx: Date, Contact, Duration, Number,
+        Transcript, Service) in place of the CSV; the audio is copied the same.
+        Service is the line's own number, which the backup's voicemail store
+        doesn't hold, so it's empty.
 
         Nothing already in the folder is replaced: a list saved again is
         "voicemails (2).csv", a different recording of the same name "... (2).amr",
@@ -90,32 +99,45 @@ class VoicemailExtractor:
         audio_dir = os.path.join(output_dir, "audio")
         os.makedirs(audio_dir, exist_ok=True)
 
+        fmt = str(fmt or "csv").lower()
+        if fmt not in ("csv", "xlsx"):
+            return {"error": f"Unsupported format: {fmt}"}
         csv_path = unused_path(output_dir, "voicemails", ".csv")
+        xlsx_rows = []
         names = SaveNames()
         exported_count = 0
         list_made = False
 
         try:
             # A byte-order mark, so Excel reads names and transcripts in any alphabet right
-            with open(csv_path, 'x', newline='', encoding='utf-8-sig') as f:
-                list_made = True
-                writer = csv.writer(f)
-                writer.writerow(CSV_HEADER)
+            with (open(csv_path, 'x', newline='', encoding='utf-8-sig') if fmt == "csv"
+                  else contextlib.nullcontext()) as f:
+                list_made = fmt == "csv"
+                writer = csv.writer(f) if fmt == "csv" else None
+                if writer:
+                    writer.writerow(CSV_HEADER)
 
                 for vm in voicemails:
                     folder = vm.get("folder", "voicemail")
-                    writer.writerow([
-                        vm["id"],
-                        _LIST_NAMES.get(folder, folder),
-                        self._csv_date(vm["date_received"]),
-                        vm["contact_name"],
-                        vm.get("phone_number") or "",
-                        # An older ios-backup-core has no is_spam: then only the Spam list is known
-                        bool(vm.get("is_spam", folder == "spam")),
-                        vm["duration"],
-                        vm["is_read"],
-                        vm["transcript"]
-                    ])
+                    if fmt == "xlsx":
+                        xlsx_rows.append([
+                            text_date(vm["date_received"], self.local_tz), vm["contact_name"],
+                            clock(vm["duration"]), vm.get("phone_number") or "",
+                            vm.get("transcript") or "", "",
+                        ])
+                    else:
+                        writer.writerow([
+                            vm["id"],
+                            _LIST_NAMES.get(folder, folder),
+                            self._csv_date(vm["date_received"]),
+                            vm["contact_name"],
+                            vm.get("phone_number") or "",
+                            # An older ios-backup-core has no is_spam: then only the Spam list is known
+                            bool(vm.get("is_spam", folder == "spam")),
+                            vm["duration"],
+                            vm["is_read"],
+                            vm["transcript"]
+                        ])
 
                     # Copy audio file if present
                     src = self._inner.get_audio_path(backup, vm["id"])
@@ -129,6 +151,8 @@ class VoicemailExtractor:
 
                     exported_count += 1
 
+            if fmt == "xlsx":
+                write_xlsx(output_dir, "voicemail", xlsx_rows)
             return {"status": "success", "exported": exported_count, "path": output_dir}
         except Exception as e:
             # Part of a list would keep the name from the whole one saved next. Only the one made here.

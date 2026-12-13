@@ -13,7 +13,7 @@ import PageHeader from '../shared/PageHeader';
 import EmptyState from '../shared/EmptyState';
 import Highlight from '../shared/Highlight';
 import { ReportProblemButton } from '../shared/Feedback';
-import SaveDialog, { ConversationModeChoice, RECORD_FORMATS, SaveButton, SaveProgress } from '../shared/SaveDialog';
+import SaveDialog, { ConversationModeChoice, EXCEL_RECORD_FORMATS, SaveButton, SaveProgress } from '../shared/SaveDialog';
 import { useChatSaveProgress } from '../../hooks/useExportProgress';
 import { useSaveAction } from '../../hooks/useSaveAction';
 import type { BackupIndex } from '../../hooks/useTimeline';
@@ -964,7 +964,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       {choosing === 'one' && activeConvo && (
         <SaveDialog
           title={source.saveOneTitle(source.name(activeConvo))}
-          formats={RECORD_FORMATS}
+          formats={EXCEL_RECORD_FORMATS}
           onSave={saveOne}
           onCancel={() => setChoosing(null)}
         >
@@ -974,7 +974,7 @@ export default function MessageExplorer({ udid, index, query, openChatId, openMe
       {choosing === 'selected' && (
         <SaveDialog
           title={`Save ${plural(toSave.length, noun)}`}
-          formats={RECORD_FORMATS}
+          formats={EXCEL_RECORD_FORMATS}
           onSave={saveSelected}
           onCancel={() => setChoosing(null)}
         >
